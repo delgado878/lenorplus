@@ -1,8 +1,6 @@
-name: Apply SEO & domain patch
+name: Apply SEO & domain patch (one-time)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -17,12 +15,13 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
+          import re, sys
 
           f = Path("index.html")
           html = f.read_text(encoding="utf-8")
+          original = html
 
-          # 1. Domain
+          # 1. Domain swap
           html = html.replace("lenorplus.ug", "lenorplus.site")
 
           # 2. Add url to MedicalBusiness schema if missing
@@ -33,7 +32,7 @@ jobs:
                   1,
               )
 
-          # 3. Inject FAQPage schema after the MedicalBusiness block
+          # 3. Inject FAQPage schema once
           if '"@type": "FAQPage"' not in html:
               faq = '''<script type="application/ld+json">
           {
@@ -48,17 +47,19 @@ jobs:
             ]
           }
           </script>'''
-              # insert after the first </script> that follows MedicalBusiness
               m = re.search(r'("@type":\s*"MedicalBusiness".*?</script>)', html, re.S)
               if m:
                   html = html[:m.end()] + "\n" + faq + html[m.end():]
 
-          # 4. Fix duplicate h1 (logo)
+          # 4. Fix duplicate h1
           html = html.replace("<h1>Lenorplus</h1>", '<div class="logo-title">Lenorplus</div>')
           html = html.replace(".logo-text h1 {", ".logo-text .logo-title {")
 
-          f.write_text(html, encoding="utf-8")
-          print("Patch applied")
+          if html == original:
+              print("Nothing to change — already patched.")
+          else:
+              f.write_text(html, encoding="utf-8")
+              print("index.html patched.")
           PY
 
       - name: Write sitemap.xml
@@ -83,5 +84,9 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add index.html sitemap.xml robots.txt
-          git diff --quiet && git diff --staged --quiet || git commit -m "Auto-patch: domain + SEO + sitemap + robots [skip ci]"
-          git push
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "One-time SEO patch: domain → lenorplus.site, FAQ schema, sitemap, robots"
+            git push
+          fi
