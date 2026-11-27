@@ -1,0 +1,87 @@
+name: Apply SEO & domain patch
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Patch index.html
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          f = Path("index.html")
+          html = f.read_text(encoding="utf-8")
+
+          # 1. Domain
+          html = html.replace("lenorplus.ug", "lenorplus.site")
+
+          # 2. Add url to MedicalBusiness schema if missing
+          if '"url": "https://lenorplus.site"' not in html:
+              html = html.replace(
+                  '"@type": "MedicalBusiness",',
+                  '"@type": "MedicalBusiness",\n    "url": "https://lenorplus.site",',
+                  1,
+              )
+
+          # 3. Inject FAQPage schema after the MedicalBusiness block
+          if '"@type": "FAQPage"' not in html:
+              faq = '''<script type="application/ld+json">
+          {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+              {"@type":"Question","name":"How do I arrange home nursing care?","acceptedAnswer":{"@type":"Answer","text":"Tap the WhatsApp button or call 0752406556. Our team will assess your needs and schedule a visit anywhere in Uganda."}},
+              {"@type":"Question","name":"What does bedside care cost?","acceptedAnswer":{"@type":"Answer","text":"Daily rates start from UGX 50,000 and depend on the level of care required."}},
+              {"@type":"Question","name":"Can you support mental health at home?","acceptedAnswer":{"@type":"Answer","text":"Yes. We offer home-based psychiatric care plus inpatient rehabilitation."}},
+              {"@type":"Question","name":"Do you offer elderly care?","acceptedAnswer":{"@type":"Answer","text":"Yes. Personal care, nursing and companionship at home."}},
+              {"@type":"Question","name":"How do I pay and is there an emergency line?","acceptedAnswer":{"@type":"Answer","text":"Mobile money and bank transfer. For emergencies, call or WhatsApp us immediately."}}
+            ]
+          }
+          </script>'''
+              # insert after the first </script> that follows MedicalBusiness
+              m = re.search(r'("@type":\s*"MedicalBusiness".*?</script>)', html, re.S)
+              if m:
+                  html = html[:m.end()] + "\n" + faq + html[m.end():]
+
+          # 4. Fix duplicate h1 (logo)
+          html = html.replace("<h1>Lenorplus</h1>", '<div class="logo-title">Lenorplus</div>')
+          html = html.replace(".logo-text h1 {", ".logo-text .logo-title {")
+
+          f.write_text(html, encoding="utf-8")
+          print("Patch applied")
+          PY
+
+      - name: Write sitemap.xml
+        run: |
+          cat > sitemap.xml <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+            <url><loc>https://lenorplus.site/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+            <url><loc>https://lenorplus.site/#services</loc><changefreq>monthly</changefreq><priority>0.9</priority></url>
+            <url><loc>https://lenorplus.site/#contact</loc><changefreq>monthly</changefreq><priority>0.9</priority></url>
+            <url><loc>https://lenorplus.site/#about</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+            <url><loc>https://lenorplus.site/#faq</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+          </urlset>
+          XML
+
+      - name: Write robots.txt
+        run: |
+          printf 'User-agent: *\nAllow: /\nSitemap: https://lenorplus.site/sitemap.xml\n' > robots.txt
+
+      - name: Commit changes
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add index.html sitemap.xml robots.txt
+          git diff --quiet && git diff --staged --quiet || git commit -m "Auto-patch: domain + SEO + sitemap + robots [skip ci]"
+          git push
